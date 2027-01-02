@@ -2,4 +2,4 @@
 'svelte': patch
 ---
 
-fix: keep `{#await}` results that settle while their block is still hydrating
+fix: don't revert blocks that update while the batch that hydrated them is still pending

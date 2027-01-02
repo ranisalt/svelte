@@ -11,7 +11,13 @@ import {
 	resume_effect
 } from '../../reactivity/effects.js';
 import { HMR_ANCHOR } from '../../constants.js';
-import { DIRTY, EFFECT_OFFSCREEN } from '#client/constants';
+import {
+	BLOCK_EFFECT,
+	BRANCH_EFFECT,
+	DIRTY,
+	EFFECT_OFFSCREEN,
+	REACTION_RAN
+} from '#client/constants';
 import { set_signal_status } from '../../reactivity/status.js';
 import { hydrate_node, hydrating } from '../hydration.js';
 import {
@@ -30,6 +36,26 @@ import { async_mode_flag, custom_renderers_flag } from '../../../flags/index.js'
 /**
  * @typedef {{ effect: Effect, fragment: DocumentFragment }} Branch
  */
+
+/**
+ * Whether `effect` is inside a branch that isn't in the DOM (yet)
+ * @param {Effect} effect
+ */
+function is_offscreen(effect) {
+	for (var e = effect; e.parent !== null; e = e.parent) {
+		if ((e.f & EFFECT_OFFSCREEN) !== 0) return true;
+
+		// a branch that is being created by a block that ran before. It is marked as offscreen afterwards
+		if (
+			(e.f & (BRANCH_EFFECT | REACTION_RAN)) === BRANCH_EFFECT &&
+			(e.parent.f & (BLOCK_EFFECT | REACTION_RAN)) === (BLOCK_EFFECT | REACTION_RAN)
+		) {
+			return true;
+		}
+	}
+
+	return false;
+}
 
 /**
  * @template Key
@@ -211,14 +237,6 @@ export class BranchManager {
 	};
 
 	/**
-	 * Forget the branch that `batch` selected, because a newer selection replaced it
-	 * @param {Batch} batch
-	 */
-	discard(batch) {
-		this.#discard(batch);
-	}
-
-	/**
 	 *
 	 * @param {any} key
 	 * @param {null | ((target: TemplateNode) => void)} fn
@@ -257,7 +275,12 @@ export class BranchManager {
 
 		// A block created during traversal can be inside an offscreen branch. Even on
 		// its first run, keep its selection until the batch commits or is discarded.
-		if (defer || (async_mode_flag && batch?.started)) {
+		// If it's onscreen already (e.g. because it was hydrated after an `await`), its
+		// selection is, too, and committing it later would undo that of another batch.
+		if (
+			defer ||
+			(async_mode_flag && batch?.started && is_offscreen(/** @type {Effect} */ (active_effect)))
+		) {
 			for (const [k, effect] of this.#onscreen) {
 				if (k === key) {
 					batch.unskip_effect(effect);
